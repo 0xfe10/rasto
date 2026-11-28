@@ -13,7 +13,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libopencv-dev ninja-build
       - name: Configure release
         if: matrix.mode == 'release'
-        run: cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DRASTO_BUILD_BENCHMARK=ON
+        run: cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DRASTO_BUILD_BENCHMARK=ON -DBUILD_SHARED_LIBS=ON
       - name: Configure sanitizers
         if: matrix.mode == 'sanitizer'
         env:
