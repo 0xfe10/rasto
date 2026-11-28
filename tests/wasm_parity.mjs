@@ -72,8 +72,31 @@ function bytes(call, expected, label) {
   });
 }
 
+function compareInvalid(fixture, source, ptr, { call, argument, status, out, message }) {
+  const label = `${fixture.channels} channels, invalid ${call}`;
+  memory(4, (outPtr) => {
+    wasm.HEAPU32[outPtr / 4] = 42;
+    const invalid = {
+      decode: () => wasm._rasto_v1_decode(0, 0, 1, outPtr),
+      from_pixels: () =>
+        wasm._rasto_v1_from_pixels(ptr, argument, fixture.width, fixture.height, fixture.channels, fixture.stride, outPtr),
+      apply: () => memory(32, (op) => {
+        wasm.HEAPU8.fill(0, op, op + 32);
+        wasm.HEAPU32[op / 4] = argument;
+        return wasm._rasto_v1_apply(source, op, 1, outPtr);
+      }),
+      encode: () => wasm._rasto_v1_encode(source, 2, argument, outPtr),
+      pack: () => wasm._rasto_v1_pack(source, outPtr),
+    };
+    assert.equal(invalid[call](), status, `${label}: status`);
+    assert.equal(wasm.HEAPU32[outPtr / 4], out, `${label}: output handle`);
+    assert.equal(wasm.UTF8ToString(wasm._rasto_v1_last_error()), message, `${label}: diagnostic`);
+  });
+}
+
 let cases = 0;
-for (const { input, png, jpeg, cases: samples } of fixtures) {
+let invalidCases = 0;
+for (const { input, png, jpeg, cases: samples, invalid } of fixtures) {
   withInput(input.bytes, (ptr, size) => {
     handle(
       (out) => wasm._rasto_v1_from_pixels(ptr, size, input.width, input.height, input.channels, input.stride, out),
@@ -102,15 +125,14 @@ for (const { input, png, jpeg, cases: samples } of fixtures) {
           });
           cases++;
         }
+        for (const failure of invalid) {
+          compareInvalid(input, source, ptr, failure);
+          invalidCases++;
+        }
       },
     );
   });
 }
 
-memory(4, (out) => {
-  wasm.HEAPU32[out / 4] = 42;
-  assert.equal(wasm._rasto_v1_decode(0, 0, 1, out), 1);
-  assert.equal(wasm.HEAPU32[out / 4], 0);
-  assert.match(wasm.UTF8ToString(wasm._rasto_v1_last_error()), /invalid encoded input/);
-});
 console.log(`Matched ${cases} native pixel cases, PNG and JPEG bytes and decoded pixels, and packed monochrome bytes.`);
+console.log(`Matched native status, cleared output handle, and diagnostic in ${invalidCases} invalid calls.`);

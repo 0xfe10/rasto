@@ -1,5 +1,6 @@
 #include <rasto/rasto.h>
 #include <cstdlib>
+#include <iomanip>
 #include <initializer_list>
 #include <iostream>
 #include <memory>
@@ -75,6 +76,44 @@ void sample(const rasto_image_v1 *source, const char *name,
     std::cout << '}';
 }
 
+template <class Handle, class Call>
+void invalid(const char *call, int argument, Handle *sentinel, Call invoke) {
+    auto *out = sentinel;
+    const auto status = invoke(&out);
+    const char *message = rasto_v1_last_error();
+    if (status == RASTO_OK || out != nullptr || !*message) {
+        std::cerr << "Invalid " << call << " did not return a diagnostic and clear its output\n";
+        std::exit(EXIT_FAILURE);
+    }
+    std::cout << "{\"call\":\"" << call << "\",\"argument\":" << argument
+              << ",\"status\":" << status << ",\"out\":0,\"message\":" << std::quoted(message) << '}';
+}
+
+void invalid_cases(rasto_image_v1 *source, const uint8_t *input, int width, int height,
+                   int channels, size_t stride) {
+    rasto_bytes_v1 *encoded;
+    check(rasto_v1_encode(source, RASTO_PNG, 83, &encoded));
+    const Bytes sentinel(encoded, rasto_v1_bytes_free);
+    std::cout << ",\"invalid\":[";
+    invalid("decode", 0, source, [](auto out) { return rasto_v1_decode(nullptr, 0, 1, out); });
+    std::cout << ',';
+    constexpr int short_size = 1;
+    invalid("from_pixels", short_size, source, [&](auto out) {
+        return rasto_v1_from_pixels(input, short_size, width, height, channels, stride, out);
+    });
+    std::cout << ',';
+    constexpr rasto_op_v1 unknown{999};
+    invalid("apply", unknown.code, source, [&](auto out) { return rasto_v1_apply(source, &unknown, 1, out); });
+    std::cout << ',';
+    constexpr int invalid_quality = 101;
+    invalid("encode", invalid_quality, sentinel.get(), [&](auto out) {
+        return rasto_v1_encode(source, RASTO_JPEG, invalid_quality, out);
+    });
+    std::cout << ',';
+    invalid("pack", 0, sentinel.get(), [&](auto out) { return rasto_v1_pack(source, out); });
+    std::cout << ']';
+}
+
 void fixture(int width, int height, int channels, uint32_t seed) {
     const int stride = width * channels + 5;
     std::vector<uint8_t> input(stride * height, 0xEE);
@@ -126,7 +165,9 @@ void fixture(int width, int height, int channels, uint32_t seed) {
         sample(source.get(), "print", {{RASTO_PRINT, i}}, true);
     sample(source.get(), "crop-to-print",
            {{RASTO_CROP, 2, 3, 73, 65}, {RASTO_RESIZE, 47}, {RASTO_SCAN_ENHANCE}, {RASTO_PRINT, 5}}, true);
-    std::cout << "]}";
+    std::cout << ']';
+    invalid_cases(source.get(), input.data(), width, height, channels, stride);
+    std::cout << '}';
 }
 } // namespace
 
