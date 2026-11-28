@@ -1,4 +1,5 @@
 # Keep the OpenCV and codec backends identical in the native reference and wasm builds.
+set(OPENCV_DOWNLOAD_PATH "${CMAKE_BINARY_DIR}/downloads" CACHE PATH "")
 set(BUILD_LIST core,imgproc,imgcodecs CACHE STRING "")
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "")
 set(BUILD_TESTS OFF CACHE BOOL "")
