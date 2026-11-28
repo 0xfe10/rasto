@@ -67,9 +67,11 @@ Image scan_enhance(const Image &image) {
     auto gray = grayscale(image);
     // Estimate uneven illumination on a reduced image. The large-radius blur
     // then costs much less on phone-camera images and avoids full-size float planes.
-    Image small, background;
-    cv::resize(gray, small, {std::max(1, gray.cols / 8), std::max(1, gray.rows / 8)}, 0, 0,
-               cv::INTER_AREA);
+    Image background;
+    // The 1x1 case also needs independent storage before the in-place blur.
+    Image small = (gray.rows == 1 && gray.cols == 1)
+                      ? gray.clone()
+                      : resize(gray, {std::max(1, gray.cols / 8), std::max(1, gray.rows / 8)});
     cv::GaussianBlur(small, small, {0, 0}, 4.0, 4.0, cv::BORDER_REPLICATE);
     cv::resize(small, background, gray.size());
     Image normalized(gray.size(), CV_8U);

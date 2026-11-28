@@ -1,4 +1,5 @@
 #include <rasto/rasto.hpp>
+#include "../src/internal.hpp"
 #include <algorithm>
 #include <array>
 #include <iostream>
@@ -69,6 +70,30 @@ void geometry() {
     require(flatten(rgba).at<cv::Vec3b>(0, 0) == cv::Vec3b(255, 255, 255), "white matte");
     auto edge = resize(rgba, {1, 1}).at<cv::Vec4b>(0, 0);
     require(edge[0] == 0 && edge[2] >= 254 && edge[3] == 128, "alpha interpolation");
+}
+void resampling_boundaries() {
+    // Block means can exceed the signed 32-bit sum even for a one-channel image.
+    Image field(4096, 4096, CV_8U, cv::Scalar(255));
+    require(resize(field, {1, 1}).at<uchar>(0, 0) == 255, "large white block mean");
+    field.rowRange(0, 2048).setTo(0);
+    require(resize(field, {1, 1}).at<uchar>(0, 0) == 128, "large mixed block mean");
+    Image color(128, 128, CV_8UC3, cv::Scalar(3, 101, 251));
+    require(resize(strided(color), {2, 2}).at<cv::Vec3b>(1, 1) == cv::Vec3b(3, 101, 251),
+            "area channel means");
+
+    const std::size_t limit = std::numeric_limits<int>::max();
+    require(detail::needs_compact_rows(limit, 8, 2), "span exceeds narrow offsets");
+    require(!detail::needs_compact_rows(limit - 8, 8, 2), "span fits narrow offsets");
+    require(detail::needs_compact_rows(limit + 1, 8, 1), "oversized individual stride");
+    require(equal(resize(strided(fixture()), {3, 1}), resize(fixture(), {3, 1})),
+            "padded row reduction");
+
+    Image strip(3, 40001, CV_8U, cv::Scalar(0));
+    auto rotated = rotate(strip, 0.01);
+    require(rotated.cols >= strip.cols && rotated.rows > strip.rows, "wide affine bounds");
+    require(rotated.at<uchar>(rotated.rows / 2, rotated.cols / 2) == 0 &&
+                rotated.at<uchar>(0, rotated.cols - 1) == 255,
+            "wide affine center and border");
 }
 void codecs() {
     auto src = strided(fixture());
@@ -155,6 +180,7 @@ void effects() {
 int main() {
     try {
         geometry();
+        resampling_boundaries();
         codecs();
         diffusion();
         effects();

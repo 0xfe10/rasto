@@ -2,6 +2,7 @@
 #include <opencv2/imgproc.hpp>
 #include <algorithm>
 #include <cmath>
+#include <array>
 
 namespace rasto {
 namespace {
@@ -22,6 +23,66 @@ Image alpha_space(const Image &input, bool premultiply) {
                 dst[x][c] = cv::saturate_cast<uchar>(premultiply ? (value * a + 127) / 255
                                                                  : (a ? (value * 255 + a / 2) / a : 0));
             }
+        }
+    }
+    return out;
+}
+
+// A whole-number reduction is the average of disjoint source rectangles.
+// The general OpenCV byte path accumulates in int. Accumulate wide for large
+// rectangles without allocating one coefficient/offset entry per source pixel.
+Image reduce_integer(const Image &src, cv::Size size) {
+    const int nx = src.cols / size.width, ny = src.rows / size.height;
+    const int channels = src.channels();
+    const std::int64_t count = static_cast<std::int64_t>(nx) * ny;
+    Image out(size, src.type());
+    for (int y = 0; y < out.rows; ++y) {
+        auto *dest = out.ptr<uchar>(y);
+        for (int x = 0; x < out.cols; ++x) {
+            std::array<std::int64_t, 4> sums{};
+            for (int j = 0; j < ny; ++j) {
+                const auto *row = src.ptr<uchar>(y * ny + j) + x * nx * channels;
+                for (int i = 0; i < nx; ++i)
+                    for (int c = 0; c < channels; ++c)
+                        sums[c] += row[i * channels + c];
+            }
+            for (int c = 0; c < channels; ++c)
+                dest[x * channels + c] = static_cast<uchar>((sums[c] + count / 2) / count);
+        }
+    }
+    return out;
+}
+
+// OpenCV's CPU affine sampler stores coordinates in signed shorts. For long
+// strips use inverse coordinates directly, with the same constant border.
+Image rotate_wide(const Image &src, const cv::Mat &matrix, cv::Size size, uchar border) {
+    cv::Matx23d inv;
+    cv::invertAffineTransform(matrix, inv);
+    const int channels = src.channels();
+    Image out(size, src.type(), cv::Scalar::all(border));
+    for (int y = 0; y < size.height; ++y) {
+        auto *dest = out.ptr<uchar>(y);
+        const double bx = inv(0, 1) * y + inv(0, 2), by = inv(1, 1) * y + inv(1, 2);
+        for (int x = 0; x < size.width; ++x) {
+            const double sx = inv(0, 0) * x + bx, sy = inv(1, 0) * x + by;
+            if (sx <= -1 || sy <= -1 || sx >= src.cols || sy >= src.rows)
+                continue;
+            const int x0 = static_cast<int>(std::floor(sx)), y0 = static_cast<int>(std::floor(sy));
+            const double dx = sx - x0, dy = sy - y0;
+            std::array<double, 4> sum{};
+            for (int j = 0; j < 2; ++j) {
+                const int py = y0 + j;
+                const auto *row = py >= 0 && py < src.rows ? src.ptr<uchar>(py) : nullptr;
+                for (int i = 0; i < 2; ++i) {
+                    const int px = x0 + i;
+                    const double weight = (j ? dy : 1 - dy) * (i ? dx : 1 - dx);
+                    for (int c = 0; c < channels; ++c)
+                        sum[c] +=
+                            weight * (row && px >= 0 && px < src.cols ? row[px * channels + c] : border);
+                }
+            }
+            for (int c = 0; c < channels; ++c)
+                dest[x * channels + c] = cv::saturate_cast<uchar>(sum[c]);
         }
     }
     return out;
@@ -112,8 +173,13 @@ Image rotate(const Image &image, double degrees) {
     matrix.at<double>(0, 2) += (size.width - image.cols) * 0.5;
     matrix.at<double>(1, 2) += (size.height - image.rows) * 0.5;
     Image out;
-    cv::warpAffine(alpha_space(image, true), out, matrix, size, cv::INTER_LINEAR, cv::BORDER_CONSTANT,
-                   cv::Scalar::all(image.channels() == 4 ? 0 : 255));
+    const uchar border = image.channels() == 4 ? 0 : 255;
+    auto src = detail::resampling_input(alpha_space(image, true));
+    if (std::max({src.rows, src.cols, size.width, size.height}) >= std::numeric_limits<short>::max())
+        out = rotate_wide(src, matrix, size, border);
+    else
+        cv::warpAffine(src, out, matrix, size, cv::INTER_LINEAR, cv::BORDER_CONSTANT,
+                       cv::Scalar::all(border));
     return alpha_space(out, false);
 }
 Image crop(const Image &image, cv::Rect region) {
@@ -139,8 +205,13 @@ Image resize(const Image &image, cv::Size target) {
     if (target == image.size())
         return image;
     Image out;
-    cv::resize(alpha_space(image, true), out, target, 0, 0,
-               w <= image.cols && h <= image.rows ? cv::INTER_AREA : cv::INTER_LINEAR);
+    auto src = detail::resampling_input(alpha_space(image, true));
+    const bool exact = src.cols % w == 0 && src.rows % h == 0;
+    if (exact && (src.cols / w) * (src.rows / h) >= 4096)
+        out = reduce_integer(src, target);
+    else
+        cv::resize(src, out, target, 0, 0,
+                   w <= src.cols && h <= src.rows ? cv::INTER_AREA : cv::INTER_LINEAR);
     return alpha_space(out, false);
 }
 Image transform(const Image &image, const Transform &op) {
