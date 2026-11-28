@@ -75,3 +75,20 @@ Enable `-DRASTO_BUILD_BENCHMARK=ON` and run `build/rasto_bench` to measure Floyd
 ## License
 
 Rasto is distributed under the [MIT License](LICENSE). OpenCV and its codecs retain their respective licenses.
+
+## Stable C ABI
+
+Include `rasto/rasto.h` from C99 or another native consumer. Build with
+`-DBUILD_SHARED_LIBS=ON` for dynamic loading and C-only CMake consumers. When linking the static archive,
+enable C++ in the consuming project (e.g. `project(app LANGUAGES C CXX)`) so
+CMake selects the C++ runtime for the link; application sources may all be C.
+Windows uses the cdecl calling convention. All v1 symbols are prefixed
+`rasto_v1_`; the v1 numeric identifiers, parameter layout and ownership rules
+remain fixed. An incompatible interface needs a new symbol namespace.
+
+Decode or import pixels into an owned image, apply a single operation or an
+ordered batch, then encode or pack the result. The header lists parameters for
+each operation. Free every returned image or byte handle once. Copy borrowed
+bytes before freeing their owner. A failed operation returns a status and a
+thread-local diagnostic without transferring ownership. Independent handles may
+be used on separate threads; keep each input alive until its call completes.
