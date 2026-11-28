@@ -1,0 +1,4 @@
+@PACKAGE_INIT@
+include(CMakeFindDependencyMacro)
+find_dependency(OpenCV 4 COMPONENTS core imgproc imgcodecs)
+include("${CMAKE_CURRENT_LIST_DIR}/RastoTargets.cmake")

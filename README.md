@@ -1,0 +1,77 @@
+# Rasto
+
+Rasto is a C++17 image processing library for raster editing, document enhancement and monochrome printing. Decode an image once, apply any number of operations in memory, then encode the result or pack the dots for a printer.
+
+## Build and use
+
+Install CMake 3.16+ and OpenCV 4 with the core, imgproc and imgcodecs modules and JPEG/PNG codecs. On Ubuntu the development package is `libopencv-dev`.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 2
+ctest --test-dir build --output-on-failure
+cmake --install build --prefix /your/install/prefix
+```
+
+Consumers can use `find_package(rasto CONFIG REQUIRED)` and link `rasto::rasto`, or use the same target with `add_subdirectory`.
+
+```cpp
+#include <rasto/rasto.hpp>
+
+rasto::Bytes print_photo(const rasto::Bytes& jpeg) {
+    auto photo = rasto::decode(jpeg);
+    auto paper = rasto::resize(photo, {576, 0});
+    auto dots = rasto::print(paper, rasto::PrintStyle::floyd_plus);
+    return rasto::pack_mono(dots);
+}
+```
+
+## Image and output contracts
+
+- An image is a reference-counted OpenCV matrix containing 8-bit gray, BGR or straight-alpha BGRA pixels. A pitched or cropped matrix is a valid input. Raw pixel consumers can pass their own matrix without a file codec. If a matrix wraps external memory, keep its owner alive for the lifetime of any views.
+- Operations treat input pixels as read-only. A crop and an identity transform can return shared storage. Call `clone()` before changing shared pixels independently. Independent calls can run on separate threads. The caller chooses how to schedule work.
+- The byte API reads 8-bit JPEG and PNG (including lower-bit-depth PNG) and writes JPEG or PNG. It reads EXIF orientation from JPEG APP1 or PNG eXIf. Disable automatic orientation with `decode(bytes, false)`. Encoded output discards metadata. Additional file formats can be decoded upstream and passed as pixels.
+- Geometry bounds are 65,535 per dimension and 64 Mi pixels per image. Decode checks declared dimensions before handing bytes to the codec. Invalid arguments throw `std::invalid_argument`; codec and allocation errors may also propagate.
+- Mirror axes describe the **direction of the flip**. A horizontal flip exchanges left and right. Rotations are clockwise, arbitrary angles expand the canvas, and quarter turns preserve exact pixels. Resize uses area sampling for downscaling and bilinear sampling otherwise. Interpolated BGRA edges use premultiplied color. Rotated uncovered pixels are white on gray/BGR and transparent on BGRA.
+- PNG preserves alpha. JPEG, enhancement and printing composite transparent pixels onto white. Pass a custom BGR matte to `flatten` if needed. Grayscale output uses 0 for black and 255 for white. Packed output uses 1 for ink, MSB first, with byte-aligned rows and zero padding.
+
+## Operation map
+
+Rasto gives each operation one definition across platforms. The table maps the 24 former image_mirror operations to the C++ API.
+
+| Previous operation | Rasto call or mode |
+| --- | --- |
+| mirror | mirror with horizontal or vertical Axis |
+| rotate | rotate by clockwise degrees |
+| rotate90 | turn by signed quarter turns |
+| crop | crop using a source-pixel rectangle |
+| resize | resize to dimensions or derive one from aspect ratio |
+| fixOrientation | orient with any of the eight EXIF values, or decode with automatic orientation |
+| removeTransparency | flatten onto a specified matte |
+| operates | transform in size, quarter-turn, then flip order |
+| sharpness | sharpen with Sharpen::strong |
+| sharpness1 | sharpen with Sharpen::light |
+| histogram | local_contrast with Contrast::normal (CLAHE) |
+| histogram1 | local_contrast with Contrast::ink (stronger CLAHE and erosion) |
+| adaptiveThreshold | scan_binary (Gaussian local threshold, 55-pixel window, offset 10) |
+| grayFilter | enhance_gray (local contrast and sharpening) |
+| scanEnhance | scan_enhance (illumination correction, local contrast and sharpening) |
+| dither | dither with Diffusion::floyd_steinberg |
+| jarvisJudiceNinkeDither | dither with Diffusion::jarvis_judice_ninke |
+| stevensonArceDither | dither with Diffusion::stevenson_arce |
+| jjnDitheredImage | print with PrintStyle::enhanced_jjn |
+| tattooDither | print with PrintStyle::tattoo (contrast, sharpen, JJN) |
+| floydPlus | print with PrintStyle::floyd_plus (tone curve, sharpen, Floyd–Steinberg) |
+| sierraWithGamma | print with PrintStyle::sierra_gamma (brightness-dependent gamma and Sierra) |
+| copybookDither | print with PrintStyle::copybook (darken midtones and diffuse) |
+| textDarken | print with PrintStyle::dark_text (expand dark strokes, sharpen and diffuse) |
+
+## Performance
+
+For print output, resize to the actual paper width before dithering. Error diffusion scans from left to right and retains two to four rows of signed integer error, depending on the kernel. At width 4,000 this consumes at most 64,096 bytes of error storage (four rows, including guard columns). The input, output and any grayscale conversion are separate. Filters run on decoded pixels, so chaining effects introduces no intermediate JPEG or PNG.
+
+Enable `-DRASTO_BUILD_BENCHMARK=ON` and run `build/rasto_bench` to measure Floyd–Steinberg, JJN, and a JPEG-to-packed-print path. The benchmark uses single-threaded OpenCV, deterministic gray ramps, one warmup and the median of five samples at each size.
+
+## License
+
+Rasto is distributed under the [MIT License](LICENSE). OpenCV and its codecs retain their respective licenses.

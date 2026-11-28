@@ -1,0 +1,23 @@
+name: C++ core
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        mode: [release, sanitizer]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libopencv-dev ninja-build
+      - name: Configure release
+        if: matrix.mode == 'release'
+        run: cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DRASTO_BUILD_BENCHMARK=ON
+      - name: Configure sanitizers
+        if: matrix.mode == 'sanitizer'
+        env:
+          CXXFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
+        run: cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Debug
+      - run: cmake --build build --parallel 2
+      - run: ctest --test-dir build --output-on-failure
