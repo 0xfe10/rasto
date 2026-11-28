@@ -96,9 +96,9 @@ rasto::Image apply(const rasto::Image &image, const rasto_op_v1 &op) {
 }
 } // namespace
 extern "C" {
-uint32_t rasto_v1_abi_version(void) { return 1; }
-const char *rasto_v1_last_error(void) { return message; }
-rasto_status_v1 rasto_v1_decode(const uint8_t *data, size_t size, int32_t orient, rasto_image_v1 **out) {
+uint32_t RASTO_CALL rasto_v1_abi_version(void) { return 1; }
+const char *RASTO_CALL rasto_v1_last_error(void) { return message; }
+rasto_status_v1 RASTO_CALL rasto_v1_decode(const uint8_t *data, size_t size, int32_t orient, rasto_image_v1 **out) {
     return produce(out, [&] {
         require(data && size && size <= static_cast<size_t>(std::numeric_limits<int>::max()),
                 "invalid encoded input");
@@ -106,7 +106,7 @@ rasto_status_v1 rasto_v1_decode(const uint8_t *data, size_t size, int32_t orient
         return rasto::decode({data, data + size}, orient != 0);
     });
 }
-rasto_status_v1 rasto_v1_from_pixels(const uint8_t *data, size_t size, int32_t width, int32_t height,
+rasto_status_v1 RASTO_CALL rasto_v1_from_pixels(const uint8_t *data, size_t size, int32_t width, int32_t height,
                                      int32_t channels, size_t stride, rasto_image_v1 **out) {
     return produce(out, [&] {
         rasto::detail::check_size(width, height);
@@ -120,7 +120,7 @@ rasto_status_v1 rasto_v1_from_pixels(const uint8_t *data, size_t size, int32_t w
         return image;
     });
 }
-rasto_status_v1 rasto_v1_apply(const rasto_image_v1 *image, const rasto_op_v1 *ops, size_t count,
+rasto_status_v1 RASTO_CALL rasto_v1_apply(const rasto_image_v1 *image, const rasto_op_v1 *ops, size_t count,
                                rasto_image_v1 **out) {
     return produce(out, [&] {
         require(!count || ops, "missing operation array");
@@ -130,7 +130,7 @@ rasto_status_v1 rasto_v1_apply(const rasto_image_v1 *image, const rasto_op_v1 *o
         return result;
     });
 }
-rasto_status_v1 rasto_v1_encode(const rasto_image_v1 *image, int32_t encoding, int32_t quality,
+rasto_status_v1 RASTO_CALL rasto_v1_encode(const rasto_image_v1 *image, int32_t encoding, int32_t quality,
                                 rasto_bytes_v1 **out) {
     return produce(out, [&] {
         require(encoding == RASTO_PNG || encoding == RASTO_JPEG, "unknown encoding");
@@ -138,10 +138,10 @@ rasto_status_v1 rasto_v1_encode(const rasto_image_v1 *image, int32_t encoding, i
             value(image), encoding == RASTO_PNG ? rasto::Encoding::png : rasto::Encoding::jpeg, quality);
     });
 }
-rasto_status_v1 rasto_v1_pack(const rasto_image_v1 *image, rasto_bytes_v1 **out) {
+rasto_status_v1 RASTO_CALL rasto_v1_pack(const rasto_image_v1 *image, rasto_bytes_v1 **out) {
     return produce(out, [&] { return rasto::pack_mono(value(image)); });
 }
-rasto_status_v1 rasto_v1_pixels(const rasto_image_v1 *image, const uint8_t **data, int32_t *width,
+rasto_status_v1 RASTO_CALL rasto_v1_pixels(const rasto_image_v1 *image, const uint8_t **data, int32_t *width,
                                 int32_t *height, int32_t *channels, size_t *stride) {
     return guarded([&] {
         require(data && width && height && channels && stride, "missing view output");
@@ -156,10 +156,10 @@ rasto_status_v1 rasto_v1_pixels(const rasto_image_v1 *image, const uint8_t **dat
         *stride = src.step[0];
     });
 }
-const uint8_t *rasto_v1_bytes_data(const rasto_bytes_v1 *bytes) {
+const uint8_t *RASTO_CALL rasto_v1_bytes_data(const rasto_bytes_v1 *bytes) {
     return bytes ? bytes->bytes.data() : nullptr;
 }
-size_t rasto_v1_bytes_size(const rasto_bytes_v1 *bytes) { return bytes ? bytes->bytes.size() : 0; }
-void rasto_v1_bytes_free(rasto_bytes_v1 *bytes) { delete bytes; }
-void rasto_v1_image_free(rasto_image_v1 *image) { delete image; }
+size_t RASTO_CALL rasto_v1_bytes_size(const rasto_bytes_v1 *bytes) { return bytes ? bytes->bytes.size() : 0; }
+void RASTO_CALL rasto_v1_bytes_free(rasto_bytes_v1 *bytes) { delete bytes; }
+void RASTO_CALL rasto_v1_image_free(rasto_image_v1 *image) { delete image; }
 }

@@ -79,7 +79,10 @@ Rasto is distributed under the [MIT License](LICENSE). OpenCV and its codecs ret
 ## Stable C ABI
 
 Include `rasto/rasto.h` from C99 or another native consumer. Build with
-`-DBUILD_SHARED_LIBS=ON` for dynamic loading. All v1 symbols are prefixed
+`-DBUILD_SHARED_LIBS=ON` for dynamic loading and C-only CMake consumers. When linking the static archive,
+enable C++ in the consuming project (e.g. `project(app LANGUAGES C CXX)`) so
+CMake selects the C++ runtime for the link; application sources may all be C.
+Windows uses the cdecl calling convention. All v1 symbols are prefixed
 `rasto_v1_`; the v1 numeric identifiers, parameter layout and ownership rules
 remain fixed. An incompatible interface needs a new symbol namespace.
 

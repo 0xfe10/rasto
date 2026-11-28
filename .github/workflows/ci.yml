@@ -21,3 +21,10 @@ jobs:
         run: cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Debug
       - run: cmake --build build --parallel 2
       - run: ctest --test-dir build --output-on-failure
+      - name: Verify installed shared library from a C-only project
+        if: matrix.mode == 'release'
+        run: |
+          cmake --install build --prefix "$RUNNER_TEMP/rasto-install"
+          cmake -S tests/installed -B consumer -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/rasto-install"
+          cmake --build consumer --parallel 2
+          ./consumer/c_consumer

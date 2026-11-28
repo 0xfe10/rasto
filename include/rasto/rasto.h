@@ -9,6 +9,11 @@
 #else
 #define RASTO_API
 #endif
+#if defined(_WIN32)
+#define RASTO_CALL __cdecl
+#else
+#define RASTO_CALL
+#endif
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -46,32 +51,33 @@ enum {
     RASTO_GRAYSCALE = 16
 };
 
-RASTO_API uint32_t rasto_v1_abi_version(void);
+RASTO_API uint32_t RASTO_CALL rasto_v1_abi_version(void);
 /* Diagnostic for the most recent status-returning call on this thread. */
-RASTO_API const char *rasto_v1_last_error(void);
+RASTO_API const char *RASTO_CALL rasto_v1_last_error(void);
 /* Each successful output handle is newly owned. Failed calls clear *out.
    Input memory is borrowed for the duration of the call only. */
-RASTO_API rasto_status_v1 rasto_v1_decode(const uint8_t *data, size_t size, int32_t auto_orient,
+RASTO_API rasto_status_v1 RASTO_CALL rasto_v1_decode(const uint8_t *data, size_t size, int32_t auto_orient,
                                           rasto_image_v1 **out);
 /* channels: 1 Gray, 3 BGR, 4 straight BGRA. Copies active pixels from each row. */
-RASTO_API rasto_status_v1 rasto_v1_from_pixels(const uint8_t *data, size_t size, int32_t width,
+RASTO_API rasto_status_v1 RASTO_CALL rasto_v1_from_pixels(const uint8_t *data, size_t size, int32_t width,
                                                int32_t height, int32_t channels, size_t stride,
                                                rasto_image_v1 **out);
-RASTO_API rasto_status_v1 rasto_v1_apply(const rasto_image_v1 *image, const rasto_op_v1 *ops,
+RASTO_API rasto_status_v1 RASTO_CALL rasto_v1_apply(const rasto_image_v1 *image, const rasto_op_v1 *ops,
                                          size_t count, rasto_image_v1 **out);
-RASTO_API rasto_status_v1 rasto_v1_encode(const rasto_image_v1 *image, int32_t encoding,
+RASTO_API rasto_status_v1 RASTO_CALL rasto_v1_encode(const rasto_image_v1 *image, int32_t encoding,
                                           int32_t jpeg_quality, rasto_bytes_v1 **out);
-RASTO_API rasto_status_v1 rasto_v1_pack(const rasto_image_v1 *image, rasto_bytes_v1 **out);
-/* A borrowed read-only view, valid until the image handle is destroyed. */
-RASTO_API rasto_status_v1 rasto_v1_pixels(const rasto_image_v1 *image, const uint8_t **data,
+RASTO_API rasto_status_v1 RASTO_CALL rasto_v1_pack(const rasto_image_v1 *image, rasto_bytes_v1 **out);
+/* A borrowed read-only view, valid until the image handle is destroyed.
+   Only width*channels bytes at data+y*stride belong to each row of a view. */
+RASTO_API rasto_status_v1 RASTO_CALL rasto_v1_pixels(const rasto_image_v1 *image, const uint8_t **data,
                                           int32_t *width, int32_t *height, int32_t *channels,
                                           size_t *stride);
 /* Borrowed bytes remain valid until rasto_v1_bytes_free. Null handle gives
    NULL data and zero size. Both free functions accept NULL. */
-RASTO_API const uint8_t *rasto_v1_bytes_data(const rasto_bytes_v1 *bytes);
-RASTO_API size_t rasto_v1_bytes_size(const rasto_bytes_v1 *bytes);
-RASTO_API void rasto_v1_bytes_free(rasto_bytes_v1 *bytes);
-RASTO_API void rasto_v1_image_free(rasto_image_v1 *image);
+RASTO_API const uint8_t *RASTO_CALL rasto_v1_bytes_data(const rasto_bytes_v1 *bytes);
+RASTO_API size_t RASTO_CALL rasto_v1_bytes_size(const rasto_bytes_v1 *bytes);
+RASTO_API void RASTO_CALL rasto_v1_bytes_free(rasto_bytes_v1 *bytes);
+RASTO_API void RASTO_CALL rasto_v1_image_free(rasto_image_v1 *image);
 #ifdef __cplusplus
 }
 #endif
