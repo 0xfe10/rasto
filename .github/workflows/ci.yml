@@ -1,5 +1,9 @@
 name: C++ core
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  release:
+    types: [published]
 permissions:
   contents: read
 jobs:
@@ -28,3 +32,83 @@ jobs:
           cmake -S tests/installed -B consumer -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/rasto-install"
           cmake --build consumer --parallel 2
           ./consumer/c_consumer
+
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      EMSDK_IMAGE: emscripten/emsdk:3.1.74@sha256:af45409f3199d88db4b1b03af0098532c8fb33a375ac257463eeb0a622870d06
+      OPENCV_REVISION: fe38fc608f6acb8b68953438a62305d8318f4fcd # 4.13.0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: opencv/opencv
+          ref: ${{ env.OPENCV_REVISION }}
+          path: .opencv
+          persist-credentials: false
+      - uses: actions/cache@v4
+        id: opencv
+        with:
+          path: ${{ runner.temp }}/rasto/install-*
+          key: opencv-${{ runner.os }}-${{ runner.arch }}-${{ env.OPENCV_REVISION }}-${{ hashFiles('cmake/opencv-parity.cmake', '.github/workflows/ci.yml') }}
+      - name: Build OpenCV for Linux and wasm32
+        if: steps.opencv.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/rasto"
+          docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
+            --volume "$GITHUB_WORKSPACE:/source:ro" --volume "$RUNNER_TEMP/rasto:/build" \
+            "$EMSDK_IMAGE" bash -ec '
+              cmake -C /source/cmake/opencv-parity.cmake -S /source/.opencv -B /build/opencv-native \
+                -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-ffp-contract=off -DCMAKE_INSTALL_PREFIX=/build/install-native
+              cmake --build /build/opencv-native --parallel 2
+              cmake --install /build/opencv-native
+              emcmake cmake -C /source/cmake/opencv-parity.cmake -S /source/.opencv -B /build/opencv-wasm \
+                -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-fexceptions -ffp-contract=off" -DCMAKE_INSTALL_PREFIX=/build/install-wasm
+              cmake --build /build/opencv-wasm --parallel 2
+              cmake --install /build/opencv-wasm
+            '
+      - name: Build and compare the C ABI
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
+            --volume "$GITHUB_WORKSPACE:/source:ro" --volume "$RUNNER_TEMP/rasto:/build" \
+            "$EMSDK_IMAGE" bash -ec '
+              cmake -S /source -B /build/native -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/build/install-native
+              cmake --build /build/native --parallel 2
+              ctest --test-dir /build/native --output-on-failure
+              emcmake cmake -S /source -B /build/wasm -DCMAKE_BUILD_TYPE=Release -DOpenCV_DIR=/build/install-wasm/lib/cmake/opencv4
+              cmake --build /build/wasm --parallel 2
+              node /source/tests/wasm_parity.mjs /build/wasm/rasto.mjs /build/native/rasto_parity_reference
+            '
+      - name: Package the verified bundle
+        run: |
+          bundle="$(mktemp -d)"
+          install -m644 "$RUNNER_TEMP/rasto/wasm/"rasto.{mjs,wasm} "$bundle/"
+          install -m644 LICENSE "$bundle/LICENSE"
+          install -m644 .opencv/LICENSE "$bundle/LICENSE-OpenCV"
+          install -m644 .opencv/COPYRIGHT "$bundle/COPYRIGHT-OpenCV"
+          mkdir "$bundle/third-party"
+          install -m644 "$RUNNER_TEMP/rasto/install-wasm/share/licenses/opencv4/"* "$bundle/third-party/"
+          install -m644 .opencv/3rdparty/libjpeg-turbo/README.ijg "$bundle/third-party/"
+          (cd "$bundle" && sha256sum rasto.mjs rasto.wasm > SHA256SUMS)
+          tar -czf rasto-wasm32.tar.gz -C "$bundle" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rasto-wasm32
+          path: rasto-wasm32.tar.gz
+          if-no-files-found: error
+
+  release-wasm:
+    if: github.event_name == 'release'
+    needs: [test, wasm]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rasto-wasm32
+      - run: gh release upload "$RELEASE_TAG" rasto-wasm32.tar.gz --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
