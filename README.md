@@ -92,3 +92,46 @@ each operation. Free every returned image or byte handle once. Copy borrowed
 bytes before freeing their owner. A failed operation returns a status and a
 thread-local diagnostic without transferring ownership. Independent handles may
 be used on separate threads; keep each input alive until its call completes.
+
+## WebAssembly (wasm32)
+
+GitHub Actions uploads `rasto-wasm32.tar.gz` on successful builds and attaches
+it to published releases. Serve `rasto.mjs` and `rasto.wasm` together, with
+`application/wasm` for the binary. The loader works in browsers and Node.js.
+
+```js
+import createRasto from './rasto.mjs';
+
+const rasto = await createRasto();
+console.log(rasto._rasto_v1_abi_version()); // 1
+```
+
+The module exposes `_malloc`, `_free` and every entry point from
+`rasto/rasto.h` with a leading underscore. View linear memory through
+`HEAPU8` or `HEAPU32`, and read `_rasto_v1_last_error()` with
+`UTF8ToString`. A C call can grow memory, so read the heap view again after
+calls and copy returned bytes before releasing their handle. On wasm32,
+pointers and `size_t` are 4 bytes and `rasto_op_v1` is 32 bytes, with
+`degrees` at offset 24. Write fields in little-endian order.
+
+To build locally, activate Emscripten 3.1.74 and check out OpenCV 4.13.0
+(commit `fe38fc608f6acb8b68953438a62305d8318f4fcd`) into `$OPENCV_SOURCE`.
+
+```sh
+emcmake cmake -C cmake/opencv-parity.cmake -S "$OPENCV_SOURCE" -B build-opencv-wasm \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-fexceptions -ffp-contract=off" \
+  -DCMAKE_INSTALL_PREFIX="$PWD/build-opencv-wasm/install"
+cmake --build build-opencv-wasm --parallel 2
+cmake --install build-opencv-wasm
+emcmake cmake -S . -B build-wasm -DCMAKE_BUILD_TYPE=Release \
+  -DOpenCV_DIR="$PWD/build-opencv-wasm/install/lib/cmake/opencv4"
+cmake --build build-wasm --parallel 2
+```
+
+For a byte-for-byte comparison, build OpenCV natively with the same
+`cmake/opencv-parity.cmake` cache and `-DCMAKE_CXX_FLAGS=-ffp-contract=off`.
+Configure a native Rasto build against that OpenCV install and run
+`node tests/wasm_parity.mjs build-wasm/rasto.mjs build-native/rasto_parity_reference`.
+The comparison covers pixels, packed monochrome, encoded PNG/JPEG bytes
+and decoded pixels. Matching OpenCV configuration and bundled codec versions
+are part of the encoded-byte comparison.
