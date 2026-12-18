@@ -144,11 +144,33 @@ void resampling_boundaries() {
 
     Image strip = solid(3, 40001, 0);
     auto rotated = rotate(strip, 0.01);
+    require(rotated.ptr(0)[1000] == 47 && rotated.ptr(1)[6000] == 14 && rotated.ptr(4)[26000] == 140 &&
+                rotated.ptr(9)[36000] == 180,
+            "wide affine fractional edges");
     require(rotated.cols >= strip.cols && rotated.rows > strip.rows, "wide affine bounds");
     require(rotated.ptr(rotated.rows / 2)[rotated.cols / 2] == 0 && rotated.ptr(0)[rotated.cols - 1] == 255,
             "wide affine center and border");
 }
 void codecs() {
+    // One Adobe YCCK pixel (ImageMagick, #40a0c0, CMYK, quality 100).
+    const Bytes cmyk = {
+        255, 216, 255, 238, 0,   14, 65, 100, 111, 98,  101, 0,   100, 0,   0,   0,   0,   2,   255, 219, 0,
+        67,  0,   1,   1,   1,   1,  1,  1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,
+        1,   1,   1,   1,   1,   1,  1,  1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,
+        1,   1,   1,   1,   1,   1,  1,  1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,
+        1,   1,   1,   255, 219, 0,  67, 1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,
+        1,   1,   1,   1,   1,   1,  1,  1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,
+        1,   1,   1,   1,   1,   1,  1,  1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,
+        1,   1,   1,   1,   1,   1,  1,  1,   1,   255, 192, 0,   20,  8,   0,   1,   0,   1,   4,   1,   17,
+        0,   2,   17,  1,   3,   17, 1,  4,   17,  0,   255, 196, 0,   21,  0,   1,   1,   0,   0,   0,   0,
+        0,   0,   0,   0,   0,   0,  0,  0,   0,   0,   9,   10,  255, 196, 0,   20,  16,  1,   0,   0,   0,
+        0,   0,   0,   0,   0,   0,  0,  0,   0,   0,   0,   0,   0,   255, 196, 0,   21,  1,   1,   1,   0,
+        0,   0,   0,   0,   0,   0,  0,  0,   0,   0,   0,   0,   0,   9,   10,  255, 196, 0,   20,  17,  1,
+        0,   0,   0,   0,   0,   0,  0,  0,   0,   0,   0,   0,   0,   0,   0,   0,   255, 218, 0,   14,  4,
+        1,   0,   2,   17,  3,   17, 4,  0,   0,   63,  0,   21,  197, 58,  134, 20,  0,   255, 217};
+    auto color = decode(cmyk);
+    require(color.channels() == 3 && !std::memcmp(color.data, Bgr{192, 161, 66}.data(), 3),
+            "CMYK JPEG conversion");
     auto src = strided(fixture());
     require(equal(decode(encode(src, Encoding::png)), src), "PNG exact roundtrip");
     Image rgba(3, 4, 4);

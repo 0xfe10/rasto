@@ -146,10 +146,45 @@ template <int N> Image permute(const Image &src, bool swap, bool flip_x, bool fl
             }
     return out;
 }
+// Long strips have always used full-precision inverse coordinates.
+Image rotate_wide(const Image &src, Size size, double a, double b, double tx, double ty) {
+    const uchar border = src.channels() == 4 ? 0 : 255;
+    const int channels = src.channels();
+    Image out(size, src.channels());
+    std::memset(out.data, border, out.stride * out.rows);
+    for (int y = 0; y < size.height; ++y) {
+        auto *dest = out.ptr(y);
+        const double bx = b * y + tx, by = a * y + ty;
+        for (int x = 0; x < size.width; ++x) {
+            const double sx = a * x + bx, sy = -b * x + by;
+            if (sx <= -1 || sy <= -1 || sx >= src.cols || sy >= src.rows)
+                continue;
+            const int x0 = static_cast<int>(std::floor(sx)), y0 = static_cast<int>(std::floor(sy));
+            const double dx = sx - x0, dy = sy - y0;
+            std::array<double, 4> sum{};
+            for (int j = 0; j < 2; ++j) {
+                const int py = y0 + j;
+                const auto *row = py >= 0 && py < src.rows ? src.ptr(py) : nullptr;
+                for (int i = 0; i < 2; ++i) {
+                    const int px = x0 + i;
+                    const double weight = (j ? dy : 1 - dy) * (i ? dx : 1 - dx);
+                    for (int c = 0; c < channels; ++c)
+                        sum[c] +=
+                            weight * (row && px >= 0 && px < src.cols ? row[px * channels + c] : border);
+                }
+            }
+            for (int c = 0; c < channels; ++c)
+                dest[x * channels + c] = std::lrint(sum[c]);
+        }
+    }
+    return out;
+}
 template <int N> Image affine(const Image &src, Size size, double a, double b) {
-    Image out(size, N);
     const double cx = (size.width - 1) * 0.5, cy = (size.height - 1) * 0.5;
     const double tx = (src.cols - 1) * 0.5 - a * cx - b * cy, ty = (src.rows - 1) * 0.5 + b * cx - a * cy;
+    if (std::max({src.rows, src.cols, size.width, size.height}) >= std::numeric_limits<short>::max())
+        return rotate_wide(src, size, a, b, tx, ty);
+    Image out(size, N);
     const int border = N == 4 ? 0 : 255;
     // Inverse mapping, rounded to 1/32 pixel after adding 10-bit offsets.
     std::vector<int> dx(size.width), dy(size.width);

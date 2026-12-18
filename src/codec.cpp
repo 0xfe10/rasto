@@ -181,7 +181,8 @@ Image read_jpeg(const Bytes &bytes) {
         auto dst = color.ptr(y);
         for (int x = 0; x < color.cols; ++x, p += 4)
             for (int c = 2; c >= 0; --c)
-                *dst++ = p[c] * p[3] / 255;
+                // Preserve the original 8-bit subtractive rounding at ink thresholds.
+                *dst++ = p[3] - (((255 - p[c]) * p[3]) >> 8);
     }
     return color;
 }
@@ -263,8 +264,8 @@ Image read_png(const Bytes &bytes) {
     }
     int passes = png_set_interlace_handling(png);
     png_read_update_info(png, info);
-    state->image = Image(png_get_image_height(png, info), png_get_image_width(png, info),
-                         png_get_channels(png, info));
+    state->image =
+        Image(png_get_image_height(png, info), png_get_image_width(png, info), png_get_channels(png, info));
     if (png_get_rowbytes(png, info) != state->image.stride)
         throw std::invalid_argument("unexpected PNG row size");
     for (int pass = 0; pass < passes; ++pass)
