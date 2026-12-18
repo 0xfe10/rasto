@@ -4,7 +4,8 @@ Rasto is a C++17 image processing library for raster editing, document enhanceme
 
 ## Build and use
 
-Use CMake 3.18+ and C and C++17 compilers. The first configure downloads
+Native and WebAssembly builds need no OpenCV installation. Use CMake 3.18+
+and C and C++17 compilers. The first configure downloads
 SHA-256-pinned libjpeg-turbo, libpng and zlib sources. For offline builds set
 `FETCHCONTENT_SOURCE_DIR_RASTO_JPEG`, `FETCHCONTENT_SOURCE_DIR_RASTO_PNG` and
 `FETCHCONTENT_SOURCE_DIR_RASTO_Z` to the corresponding extracted directories.
@@ -99,8 +100,25 @@ be used on separate threads; keep each input alive until its call completes.
 
 ## WebAssembly (wasm32)
 
-GitHub Actions uploads `rasto-wasm32.tar.gz` on successful builds and attaches
-it to published releases. Serve `rasto.mjs` and `rasto.wasm` together, with
+Push and pull request builds upload `rasto-wasm32.tar.gz` as the `rasto-wasm32`
+workflow artifact after native tests and WebAssembly parity checks pass.
+Pushing a `v*` tag publishes a [GitHub Release](https://github.com/0xfe10/rasto/releases)
+with the tested archive and its SHA-256 checksum once all build jobs pass.
+
+To download and verify a pinned version on Linux, run in an empty directory
+
+```sh
+set -e
+version=v0.1.0
+base="https://github.com/0xfe10/rasto/releases/download/$version"
+curl -fLO "$base/rasto-wasm32.tar.gz"
+curl -fLO "$base/SHA256SUMS.txt"
+sha256sum -c SHA256SUMS.txt
+tar -xzf rasto-wasm32.tar.gz
+```
+
+Keep the bundled license notices when redistributing the module.
+Serve `rasto.mjs` and `rasto.wasm` together, with
 `application/wasm` for the binary. The loader works in browsers and Node.js.
 
 ```js
@@ -118,7 +136,8 @@ calls and copy returned bytes before releasing their handle. On wasm32,
 pointers and `size_t` are 4 bytes and `rasto_op_v1` is 32 bytes, with
 `degrees` at offset 24. Write fields in little-endian order.
 
-To build locally, activate Emscripten 3.1.74 and run
+To build locally, first build the native reference using the host instructions
+above, then activate Emscripten 3.1.74 and run
 
 ```sh
 emcmake cmake -S . -B build-wasm -DCMAKE_BUILD_TYPE=Release
@@ -127,4 +146,4 @@ node tests/wasm_parity.mjs build-wasm/rasto.mjs build/rasto_parity_reference
 ```
 
 The comparison covers pixels, packed monochrome, encoded PNG/JPEG bytes
-and decoded pixels. Build the native reference using the host instructions above.
+and decoded pixels.

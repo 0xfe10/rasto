@@ -1,9 +1,9 @@
 name: C++ core
 on:
   push:
+    branches: ['**']
+    tags: ['v*']
   pull_request:
-  release:
-    types: [published]
 permissions:
   contents: read
 jobs:
@@ -29,7 +29,7 @@ jobs:
           CXXFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
         run: cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Debug
       - run: cmake --build build --parallel 2
-      - run: ctest --test-dir build --output-on-failure
+      - run: ctest --test-dir build --output-on-failure --no-tests=error
       - name: Verify installed shared library from a C-only project
         if: matrix.mode == 'release'
         run: |
@@ -86,7 +86,7 @@ jobs:
             "$EMSDK_IMAGE" bash -ec '
               cmake -S /source -B /build/native -DCMAKE_BUILD_TYPE=Release
               cmake --build /build/native --parallel 2
-              ctest --test-dir /build/native --output-on-failure
+              ctest --test-dir /build/native --output-on-failure --no-tests=error
               emcmake cmake -S /source -B /build/wasm -DCMAKE_BUILD_TYPE=Release
               cmake --build /build/wasm --parallel 2
               node /source/tests/wasm_parity.mjs /build/wasm/rasto.mjs /build/native/rasto_parity_reference
@@ -109,7 +109,7 @@ jobs:
           if-no-files-found: error
 
   release-wasm:
-    if: github.event_name == 'release'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [test, android, ios, wasm]
     runs-on: ubuntu-24.04
     permissions:
@@ -118,7 +118,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: rasto-wasm32
-      - run: gh release upload "$RELEASE_TAG" rasto-wasm32.tar.gz --repo "$GITHUB_REPOSITORY"
+      - name: Publish the verified bundle and checksum
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          sha256sum rasto-wasm32.tar.gz > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes rasto-wasm32.tar.gz SHA256SUMS.txt
