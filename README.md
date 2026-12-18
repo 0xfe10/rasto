@@ -4,7 +4,11 @@ Rasto is a C++17 image processing library for raster editing, document enhanceme
 
 ## Build and use
 
-Install CMake 3.16+ and OpenCV 4 with the core, imgproc and imgcodecs modules and JPEG/PNG codecs. On Ubuntu the development package is `libopencv-dev`.
+Use CMake 3.18+ and C and C++17 compilers. The first configure downloads
+SHA-256-pinned libjpeg-turbo, libpng and zlib sources. For offline builds set
+`FETCHCONTENT_SOURCE_DIR_RASTO_JPEG`, `FETCHCONTENT_SOURCE_DIR_RASTO_PNG` and
+`FETCHCONTENT_SOURCE_DIR_RASTO_Z` to the corresponding extracted directories.
+Install NASM for x86 JPEG SIMD. ARM builds use the toolchain assembler.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -28,7 +32,7 @@ rasto::Bytes print_photo(const rasto::Bytes& jpeg) {
 
 ## Image and output contracts
 
-- An image is a reference-counted OpenCV matrix containing 8-bit gray, BGR or straight-alpha BGRA pixels. A pitched or cropped matrix is a valid input. Raw pixel consumers can pass their own matrix without a file codec. If a matrix wraps external memory, keep its owner alive for the lifetime of any views.
+- The C++ API now uses Rasto’s own `Image`, `Size`, `Rect` and `Bgr` types. An image contains 8-bit gray, BGR or straight-alpha BGRA pixels. Use `Image(height, width, channels)` for shared storage or `Image(height, width, channels, data, stride)` for a borrowed buffer. Keep borrowed pixels alive for the lifetime of any views.
 - Operations treat input pixels as read-only. A crop and an identity transform can return shared storage. Call `clone()` before changing shared pixels independently. Independent calls can run on separate threads. The caller chooses how to schedule work.
 - The byte API reads 8-bit JPEG and PNG (including lower-bit-depth PNG) and writes JPEG or PNG. It reads EXIF orientation from JPEG APP1 or PNG eXIf. Disable automatic orientation with `decode(bytes, false)`. Encoded output discards metadata. Additional file formats can be decoded upstream and passed as pixels.
 - Geometry bounds are 65,535 per dimension and 64 Mi pixels per image. Decode checks declared dimensions before handing bytes to the codec. Invalid arguments throw `std::invalid_argument`; codec and allocation errors may also propagate.
@@ -70,11 +74,11 @@ Rasto gives each operation one definition across platforms. The table maps the 2
 
 For print output, resize to the actual paper width before dithering. Error diffusion scans from left to right and retains two to four rows of signed integer error, depending on the kernel. At width 4,000 this consumes at most 64,096 bytes of error storage (four rows, including guard columns). The input, output and any grayscale conversion are separate. Filters run on decoded pixels, so chaining effects introduces no intermediate JPEG or PNG.
 
-Enable `-DRASTO_BUILD_BENCHMARK=ON` and run `build/rasto_bench` to measure Floyd–Steinberg, JJN, and a JPEG-to-packed-print path. The benchmark uses single-threaded OpenCV, deterministic gray ramps, one warmup and the median of five samples at each size.
+Enable `-DRASTO_BUILD_BENCHMARK=ON` and run `build/rasto_bench` to measure Floyd–Steinberg, JJN, and a JPEG-to-packed-print path. Pass a JPEG path to benchmark decode, encode, area resize, quarter turn, arbitrary rotation, sharpening and Sierra printing on a photo. Without arguments it uses deterministic gray ramps. Each operation runs once to warm up, then reports the median of five samples.
 
 ## License
 
-Rasto is distributed under the [MIT License](LICENSE). OpenCV and its codecs retain their respective licenses.
+Rasto is distributed under the [MIT License](LICENSE). This software is based in part on the work of the Independent JPEG Group. libjpeg-turbo, libpng and zlib retain their respective licenses.
 
 ## Stable C ABI
 
@@ -114,24 +118,13 @@ calls and copy returned bytes before releasing their handle. On wasm32,
 pointers and `size_t` are 4 bytes and `rasto_op_v1` is 32 bytes, with
 `degrees` at offset 24. Write fields in little-endian order.
 
-To build locally, activate Emscripten 3.1.74 and check out OpenCV 4.13.0
-(commit `fe38fc608f6acb8b68953438a62305d8318f4fcd`) into `$OPENCV_SOURCE`.
+To build locally, activate Emscripten 3.1.74 and run
 
 ```sh
-emcmake cmake -C cmake/opencv-parity.cmake -S "$OPENCV_SOURCE" -B build-opencv-wasm \
-  -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-fexceptions -ffp-contract=off" \
-  -DCMAKE_INSTALL_PREFIX="$PWD/build-opencv-wasm/install"
-cmake --build build-opencv-wasm --parallel 2
-cmake --install build-opencv-wasm
-emcmake cmake -S . -B build-wasm -DCMAKE_BUILD_TYPE=Release \
-  -DOpenCV_DIR="$PWD/build-opencv-wasm/install/lib/cmake/opencv4"
+emcmake cmake -S . -B build-wasm -DCMAKE_BUILD_TYPE=Release
 cmake --build build-wasm --parallel 2
+node tests/wasm_parity.mjs build-wasm/rasto.mjs build/rasto_parity_reference
 ```
 
-For a byte-for-byte comparison, build OpenCV natively with the same
-`cmake/opencv-parity.cmake` cache and `-DCMAKE_CXX_FLAGS=-ffp-contract=off`.
-Configure a native Rasto build against that OpenCV install and run
-`node tests/wasm_parity.mjs build-wasm/rasto.mjs build-native/rasto_parity_reference`.
 The comparison covers pixels, packed monochrome, encoded PNG/JPEG bytes
-and decoded pixels. Matching OpenCV configuration and bundled codec versions
-are part of the encoded-byte comparison.
+and decoded pixels. Build the native reference using the host instructions above.

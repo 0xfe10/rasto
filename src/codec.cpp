@@ -1,6 +1,11 @@
 #include "internal.hpp"
-#include <opencv2/imgcodecs.hpp>
 #include <array>
+#include <cstdio>
+#include <type_traits>
+#include <csetjmp>
+#include <jpeglib.h>
+#include <jerror.h>
+#include <png.h>
 #include <cstring>
 #include <limits>
 
@@ -43,7 +48,7 @@ Orientation exif(const Byte *p, std::size_t length) {
 }
 
 struct Header {
-    cv::Size size{};
+    Size size{};
     Orientation orientation = Orientation::upright;
 };
 
@@ -102,6 +107,188 @@ Header jpeg_header(const Bytes &data) {
         throw std::invalid_argument("missing JPEG frame");
     return header;
 }
+// Keep mutable codec state outside the setjmp frame. No C++ objects with
+// destructors are created between setjmp and a potentially failing codec call.
+struct JpegError {
+    jpeg_error_mgr manager;
+    std::jmp_buf jump;
+    static void fail(j_common_ptr info) { std::longjmp(reinterpret_cast<JpegError *>(info->err)->jump, 1); }
+};
+// Keep the destination valid even when encoding aborts after a buffer growth.
+struct JpegOutput {
+    jpeg_destination_mgr manager{};
+    Bytes bytes;
+    static void start(j_compress_ptr j) {
+        auto &out = *reinterpret_cast<JpegOutput *>(j->dest);
+        out.manager.next_output_byte = out.bytes.data();
+        out.manager.free_in_buffer = out.bytes.size();
+    }
+    static boolean grow(j_compress_ptr j) {
+        auto &out = *reinterpret_cast<JpegOutput *>(j->dest);
+        auto used = out.bytes.size();
+        out.bytes.resize(used * 2);
+        out.manager.next_output_byte = out.bytes.data() + used;
+        out.manager.free_in_buffer = used;
+        return TRUE;
+    }
+    static void finish(j_compress_ptr j) {
+        auto &out = *reinterpret_cast<JpegOutput *>(j->dest);
+        out.bytes.resize(out.bytes.size() - out.manager.free_in_buffer);
+    }
+};
+template <class Codec> struct Jpeg {
+    Codec info{};
+    JpegError error{};
+    Image image;
+    JpegOutput output;
+    Jpeg() {
+        info.err = jpeg_std_error(&error.manager);
+        error.manager.error_exit = JpegError::fail;
+    }
+    ~Jpeg() { jpeg_destroy(reinterpret_cast<j_common_ptr>(&info)); }
+    [[noreturn]] void failed() {
+        if (error.manager.msg_code == JERR_OUT_OF_MEMORY)
+            throw std::bad_alloc();
+        if constexpr (std::is_same_v<Codec, jpeg_decompress_struct>)
+            throw std::invalid_argument("invalid JPEG data");
+        throw std::runtime_error("JPEG encoding failed");
+    }
+};
+
+Image read_jpeg(const Bytes &bytes) {
+    auto state = std::make_unique<Jpeg<jpeg_decompress_struct>>();
+    auto &j = state->info;
+    if (setjmp(state->error.jump))
+        state->failed();
+    jpeg_create_decompress(&j);
+    jpeg_mem_src(&j, bytes.data(), bytes.size());
+    jpeg_read_header(&j, TRUE);
+    detail::check_size(j.image_width, j.image_height);
+    const bool cmyk = j.num_components == 4;
+    j.out_color_space = cmyk ? JCS_CMYK : j.num_components == 1 ? JCS_GRAYSCALE : JCS_EXT_BGR;
+    jpeg_start_decompress(&j);
+    state->image = Image(j.output_height, j.output_width, j.output_components);
+    while (j.output_scanline < j.output_height) {
+        auto row = state->image.ptr(j.output_scanline);
+        jpeg_read_scanlines(&j, &row, 1);
+    }
+    jpeg_finish_decompress(&j);
+    if (!cmyk)
+        return state->image;
+    Image color(state->image.size(), 3);
+    for (int y = 0; y < color.rows; ++y) {
+        auto p = state->image.ptr(y);
+        auto dst = color.ptr(y);
+        for (int x = 0; x < color.cols; ++x, p += 4)
+            for (int c = 2; c >= 0; --c)
+                // Preserve the original 8-bit subtractive rounding at ink thresholds.
+                *dst++ = p[3] - (((255 - p[c]) * p[3]) >> 8);
+    }
+    return color;
+}
+
+Bytes write_jpeg(const Image &image, int quality) {
+    auto state = std::make_unique<Jpeg<jpeg_compress_struct>>();
+    auto &j = state->info;
+    if (setjmp(state->error.jump))
+        state->failed();
+    jpeg_create_compress(&j);
+    state->output.bytes.resize(4096);
+    j.dest = &state->output.manager;
+    j.dest->init_destination = JpegOutput::start;
+    j.dest->empty_output_buffer = JpegOutput::grow;
+    j.dest->term_destination = JpegOutput::finish;
+    j.image_width = image.cols;
+    j.image_height = image.rows;
+    j.input_components = image.channels();
+    j.in_color_space = image.channels() == 1 ? JCS_GRAYSCALE : JCS_EXT_BGR;
+    jpeg_set_defaults(&j);
+    jpeg_set_quality(&j, quality, TRUE);
+    jpeg_start_compress(&j, TRUE);
+    while (j.next_scanline < j.image_height) {
+        auto row = const_cast<uchar *>(image.ptr(j.next_scanline));
+        jpeg_write_scanlines(&j, &row, 1);
+    }
+    jpeg_finish_compress(&j);
+    return std::move(state->output.bytes);
+}
+
+struct Png : png_image {
+    Png() : png_image{} { version = PNG_IMAGE_VERSION; }
+    ~Png() { png_image_free(this); }
+};
+// The simplified PNG reader applies display gamma. Use explicit transforms
+// instead so color metadata does not change the stored sample values.
+struct PngReader {
+    png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+    png_infop info = png ? png_create_info_struct(png) : nullptr;
+    const uchar *next;
+    std::size_t remaining;
+    Image image;
+    ~PngReader() {
+        if (png)
+            png_destroy_read_struct(&png, &info, nullptr);
+    }
+    static void read(png_structp png, png_bytep dst, png_size_t n) {
+        auto &src = *static_cast<PngReader *>(png_get_io_ptr(png));
+        if (n > src.remaining)
+            png_error(png, "truncated PNG");
+        std::memcpy(dst, src.next, n);
+        src.next += n;
+        src.remaining -= n;
+    }
+};
+Image read_png(const Bytes &bytes) {
+    auto state = std::make_unique<PngReader>();
+    auto png = state->png;
+    auto info = state->info;
+    if (!info)
+        throw std::bad_alloc();
+    if (setjmp(png_jmpbuf(png)))
+        throw std::invalid_argument("invalid PNG data");
+    state->next = bytes.data();
+    state->remaining = bytes.size();
+    png_set_read_fn(png, state.get(), PngReader::read);
+    png_read_info(png, info);
+    const int type = png_get_color_type(png, info);
+    if (type == PNG_COLOR_TYPE_PALETTE)
+        png_set_palette_to_rgb(png);
+    if (type == PNG_COLOR_TYPE_GRAY && png_get_bit_depth(png, info) < 8)
+        png_set_expand_gray_1_2_4_to_8(png);
+    if (type == PNG_COLOR_TYPE_GRAY_ALPHA)
+        png_set_gray_to_rgb(png);
+    if (type & PNG_COLOR_MASK_COLOR) {
+        if (png_get_valid(png, info, PNG_INFO_tRNS))
+            png_set_tRNS_to_alpha(png);
+        png_set_bgr(png);
+    }
+    int passes = png_set_interlace_handling(png);
+    png_read_update_info(png, info);
+    state->image =
+        Image(png_get_image_height(png, info), png_get_image_width(png, info), png_get_channels(png, info));
+    if (png_get_rowbytes(png, info) != state->image.stride)
+        throw std::invalid_argument("unexpected PNG row size");
+    for (int pass = 0; pass < passes; ++pass)
+        for (int y = 0; y < state->image.rows; ++y)
+            png_read_row(png, state->image.ptr(y), nullptr);
+    png_read_end(png, nullptr);
+    return state->image;
+}
+Bytes write_png(const Image &image) {
+    Png png;
+    png.width = image.cols;
+    png.height = image.rows;
+    png.format = image.channels() == 4   ? PNG_FORMAT_BGRA
+                 : image.channels() == 3 ? PNG_FORMAT_BGR
+                                         : PNG_FORMAT_GRAY;
+    png.flags = PNG_IMAGE_FLAG_FAST;
+    Bytes bytes(PNG_IMAGE_PNG_SIZE_MAX(png));
+    png_alloc_size_t length = bytes.size();
+    if (!png_image_write_to_memory(&png, bytes.data(), &length, 0, image.data, image.stride, nullptr))
+        throw std::runtime_error("PNG encoding failed");
+    bytes.resize(length);
+    return bytes;
+}
 } // namespace
 
 Image decode(const Bytes &bytes, bool apply_orientation) {
@@ -115,7 +302,7 @@ Image decode(const Bytes &bytes, bool apply_orientation) {
         header = jpeg_header(bytes);
     else
         throw std::invalid_argument("expected PNG or JPEG");
-    auto image = cv::imdecode(bytes, cv::IMREAD_UNCHANGED);
+    auto image = bytes[0] == 137 ? read_png(bytes) : read_jpeg(bytes);
     detail::check(image);
     if (image.size() != header.size)
         throw std::invalid_argument("decoded dimensions disagree with header");
@@ -123,22 +310,15 @@ Image decode(const Bytes &bytes, bool apply_orientation) {
 }
 Bytes encode(const Image &image, Encoding format, int quality) {
     detail::check(image);
-    Bytes out;
-    bool ok;
     switch (format) {
     case Encoding::jpeg:
         if (quality < 0 || quality > 100)
             throw std::invalid_argument("JPEG quality outside [0,100]");
-        ok = cv::imencode(".jpg", flatten(image), out, {cv::IMWRITE_JPEG_QUALITY, quality});
-        break;
+        return write_jpeg(flatten(image), quality);
     case Encoding::png:
-        ok = cv::imencode(".png", image, out);
-        break;
+        return write_png(detail::resampling_input(image));
     default:
         throw std::invalid_argument("unknown encoding");
     }
-    if (!ok)
-        throw std::runtime_error("image encoding failed");
-    return out;
 }
 } // namespace rasto

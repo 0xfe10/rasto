@@ -1,6 +1,7 @@
 #pragma once
 
-#include <opencv2/core.hpp>
+#include <array>
+#include <memory>
 
 #include <cstddef>
 #include <cstdint>
@@ -10,7 +11,37 @@ namespace rasto {
 
 // Interleaved Gray8, BGR8 or straight-alpha BGRA8. Row-strided views are accepted.
 // Treat inputs as read-only: identity operations and crops may share their storage.
-using Image = cv::Mat;
+using uchar = std::uint8_t;
+using Bgr = std::array<uchar, 3>;
+struct Size {
+    int width = 0, height = 0;
+    bool empty() const { return width <= 0 || height <= 0; }
+    bool operator==(Size s) const { return width == s.width && height == s.height; }
+    bool operator!=(Size s) const { return !(*this == s); }
+};
+struct Rect {
+    int x, y, width, height;
+};
+
+class Image {
+    std::shared_ptr<uchar[]> owner;
+    int components = 0;
+
+  public:
+    int rows = 0, cols = 0;
+    std::size_t stride = 0;
+    uchar *data = nullptr;
+
+    Image() = default;
+    // Without an external buffer, allocate tightly packed, uninitialized pixels.
+    Image(int height, int width, int channels, uchar *external = nullptr, std::size_t pitch = 0);
+    Image(Size size, int channels) : Image(size.height, size.width, channels) {}
+    Size size() const { return {cols, rows}; }
+    int channels() const { return components; }
+    uchar *ptr(int y) { return data + y * stride; }
+    const uchar *ptr(int y) const { return data + y * stride; }
+    Image clone() const;
+};
 using Bytes = std::vector<std::uint8_t>;
 
 enum class Encoding { png, jpeg };
@@ -35,16 +66,16 @@ enum class PrintStyle { enhanced_jjn, tattoo, floyd_plus, sierra_gamma, copybook
 Image decode(const Bytes &bytes, bool orient = true);
 Bytes encode(const Image &image, Encoding format, int jpeg_quality = 90);
 Image orient(const Image &image, Orientation orientation);
-Image flatten(const Image &image, cv::Vec3b background_bgr = {255, 255, 255});
+Image flatten(const Image &image, Bgr background_bgr = {255, 255, 255});
 Image mirror(const Image &image, Axis axis);
 Image turn(const Image &image, int clockwise_quarters);
 Image rotate(const Image &image, double clockwise_degrees);
-Image crop(const Image &image, cv::Rect region);
+Image crop(const Image &image, Rect region);
 // One zero dimension preserves aspect ratio. Both zero preserve the original size.
-Image resize(const Image &image, cv::Size target);
+Image resize(const Image &image, Size target);
 
 struct Transform {
-    cv::Size size{};
+    Size size{};
     int clockwise_quarters = 0;
     bool mirror_horizontal = false;
     bool mirror_vertical = false;
