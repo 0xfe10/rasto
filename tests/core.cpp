@@ -185,6 +185,10 @@ void codecs() {
                             156, 99,  96,  100, 98,  102, 96,  97, 101, 3,  0,  0,   70, 0,   22, 119,
                             245, 200, 127, 0,   0,   0,   0,   73, 69,  78, 68, 174, 66, 96,  130};
     const Image pixels = gray(2, 3, {1, 2, 3, 4, 5, 6});
+    auto linear = png_exif;
+    // gAMA=1.0 describes the pixels but must not change their stored values.
+    linear.insert(linear.begin() + 33, {0, 0, 0, 4, 103, 65, 77, 65, 0, 1, 134, 160, 49, 232, 150, 95});
+    require(equal(decode(linear, false), pixels), "PNG gamma metadata");
     require(equal(decode(png_exif), turn(pixels, 1)) && equal(decode(png_exif, false), pixels), "PNG EXIF");
     rejects([] { decode({1, 2, 3}); });
     auto huge = encode(src, Encoding::png);

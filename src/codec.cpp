@@ -216,17 +216,62 @@ struct Png : png_image {
     Png() : png_image{} { version = PNG_IMAGE_VERSION; }
     ~Png() { png_image_free(this); }
 };
+// The simplified PNG reader applies display gamma. Use explicit transforms
+// instead so color metadata does not change the stored sample values.
+struct PngReader {
+    png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+    png_infop info = png ? png_create_info_struct(png) : nullptr;
+    const uchar *next;
+    std::size_t remaining;
+    Image image;
+    ~PngReader() {
+        if (png)
+            png_destroy_read_struct(&png, &info, nullptr);
+    }
+    static void read(png_structp png, png_bytep dst, png_size_t n) {
+        auto &src = *static_cast<PngReader *>(png_get_io_ptr(png));
+        if (n > src.remaining)
+            png_error(png, "truncated PNG");
+        std::memcpy(dst, src.next, n);
+        src.next += n;
+        src.remaining -= n;
+    }
+};
 Image read_png(const Bytes &bytes) {
-    Png png;
-    if (!png_image_begin_read_from_memory(&png, bytes.data(), bytes.size()))
+    auto state = std::make_unique<PngReader>();
+    auto png = state->png;
+    auto info = state->info;
+    if (!info)
+        throw std::bad_alloc();
+    if (setjmp(png_jmpbuf(png)))
         throw std::invalid_argument("invalid PNG data");
-    png.format = png.format & PNG_FORMAT_FLAG_ALPHA   ? PNG_FORMAT_BGRA
-                 : png.format & PNG_FORMAT_FLAG_COLOR ? PNG_FORMAT_BGR
-                                                      : PNG_FORMAT_GRAY;
-    Image image(png.height, png.width, PNG_IMAGE_PIXEL_CHANNELS(png.format));
-    if (!png_image_finish_read(&png, nullptr, image.data, 0, nullptr))
-        throw std::invalid_argument("invalid PNG pixels");
-    return image;
+    state->next = bytes.data();
+    state->remaining = bytes.size();
+    png_set_read_fn(png, state.get(), PngReader::read);
+    png_read_info(png, info);
+    const int type = png_get_color_type(png, info);
+    if (type == PNG_COLOR_TYPE_PALETTE)
+        png_set_palette_to_rgb(png);
+    if (type == PNG_COLOR_TYPE_GRAY && png_get_bit_depth(png, info) < 8)
+        png_set_expand_gray_1_2_4_to_8(png);
+    if (type == PNG_COLOR_TYPE_GRAY_ALPHA)
+        png_set_gray_to_rgb(png);
+    if (type & PNG_COLOR_MASK_COLOR) {
+        if (png_get_valid(png, info, PNG_INFO_tRNS))
+            png_set_tRNS_to_alpha(png);
+        png_set_bgr(png);
+    }
+    int passes = png_set_interlace_handling(png);
+    png_read_update_info(png, info);
+    state->image = Image(png_get_image_height(png, info), png_get_image_width(png, info),
+                         png_get_channels(png, info));
+    if (png_get_rowbytes(png, info) != state->image.stride)
+        throw std::invalid_argument("unexpected PNG row size");
+    for (int pass = 0; pass < passes; ++pass)
+        for (int y = 0; y < state->image.rows; ++y)
+            png_read_row(png, state->image.ptr(y), nullptr);
+    png_read_end(png, nullptr);
+    return state->image;
 }
 Bytes write_png(const Image &image) {
     Png png;
