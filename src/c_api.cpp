@@ -29,9 +29,6 @@ template <class F> rasto_status_v1 guarded(F action) noexcept {
     } catch (const std::invalid_argument &e) {
         std::snprintf(message, sizeof(message), "%s", e.what());
         return RASTO_INVALID;
-    } catch (const cv::Exception &e) {
-        std::snprintf(message, sizeof(message), "%s", e.what());
-        return e.code == cv::Error::StsNoMem ? RASTO_NO_MEMORY : RASTO_FAILURE;
     } catch (const std::exception &e) {
         std::snprintf(message, sizeof(message), "%s", e.what());
         return RASTO_FAILURE;
@@ -114,7 +111,7 @@ rasto_status_v1 RASTO_CALL rasto_v1_from_pixels(const uint8_t *data, size_t size
         const size_t row = static_cast<size_t>(width) * channels;
         require(stride >= row && size >= row && static_cast<size_t>(height - 1) <= (size - row) / stride,
                 "invalid pixel buffer size");
-        rasto::Image image(height, width, CV_8UC(channels));
+        rasto::Image image(height, width, channels);
         for (int y = 0; y < height; ++y)
             std::memcpy(image.ptr(y), data + static_cast<size_t>(y) * stride, row);
         return image;
@@ -153,7 +150,7 @@ rasto_status_v1 RASTO_CALL rasto_v1_pixels(const rasto_image_v1 *image, const ui
         *width = src.cols;
         *height = src.rows;
         *channels = src.channels();
-        *stride = src.step[0];
+        *stride = src.stride;
     });
 }
 const uint8_t *RASTO_CALL rasto_v1_bytes_data(const rasto_bytes_v1 *bytes) {

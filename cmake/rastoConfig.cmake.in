@@ -1,4 +1,7 @@
 @PACKAGE_INIT@
-include(CMakeFindDependencyMacro)
-find_dependency(OpenCV 4 COMPONENTS core imgproc imgcodecs)
 include("${CMAKE_CURRENT_LIST_DIR}/RastoTargets.cmake")
+get_target_property(rasto_type rasto::rasto TYPE)
+if(rasto_type STREQUAL "STATIC_LIBRARY")
+    set_property(TARGET rasto::rasto APPEND PROPERTY INTERFACE_LINK_LIBRARIES
+        "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@/librasto_jpeg.a")
+endif()
