@@ -68,7 +68,7 @@ jobs:
             -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
             -DBUILD_SHARED_LIBS=ON
           cmake --build build --parallel 2
-          lipo -verify_arch arm64 build/librasto.dylib
+          lipo build/librasto.dylib -verify_arch arm64
           wc -c build/librasto.dylib
 
   wasm:
