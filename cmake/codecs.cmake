@@ -39,8 +39,11 @@ foreach(var CMAKE_TOOLCHAIN_FILE ANDROID_ABI ANDROID_PLATFORM CMAKE_OSX_ARCHITEC
         list(APPEND jpeg_options "-D${var}=${${var}}")
     endif()
 endforeach()
-if(APPLE OR EMSCRIPTEN)
-    list(APPEND jpeg_options -DCMAKE_SYSTEM_NAME=${CMAKE_SYSTEM_NAME})
+# Setting the system name alone makes CMake treat native macOS as a cross
+# build. For iOS, libjpeg-turbo also requires an explicit processor name.
+if(APPLE AND CMAKE_CROSSCOMPILING)
+    list(APPEND jpeg_options -DCMAKE_SYSTEM_NAME=${CMAKE_SYSTEM_NAME}
+        -DCMAKE_SYSTEM_PROCESSOR=${CMAKE_OSX_ARCHITECTURES})
 endif()
 if(EMSCRIPTEN)
     list(APPEND jpeg_options -DWITH_SIMD=OFF)
