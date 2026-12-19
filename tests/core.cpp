@@ -1,5 +1,4 @@
 #include <rasto/rasto.hpp>
-#include "../src/internal.hpp"
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -7,6 +6,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 namespace {
 using namespace rasto;
@@ -136,10 +136,10 @@ void resampling_boundaries() {
         std::memcpy(color.data + i * 3, pixel.data(), 3);
     require(!std::memcmp(resize(strided(color), {2, 2}).ptr(1) + 3, pixel.data(), 3), "area channel means");
 
-    const std::size_t limit = std::numeric_limits<int>::max();
-    require(detail::needs_compact_rows(limit, 8, 2), "span exceeds narrow offsets");
-    require(!detail::needs_compact_rows(limit - 8, 8, 2), "span fits narrow offsets");
-    require(detail::needs_compact_rows(limit + 1, 8, 1), "oversized individual stride");
+    uchar sample = 42;
+    Image wide_pitch(1, 1, 1, &sample, std::size_t(std::numeric_limits<int>::max()) + 1);
+    require(resize(wide_pitch, {2, 1}).ptr(0)[1] == 42, "oversized individual stride");
+    rejects([&] { Image(2, 1, 1, &sample, SIZE_MAX); });
     require(equal(resize(strided(fixture()), {3, 1}), resize(fixture(), {3, 1})), "padded row reduction");
 
     Image strip = solid(3, 40001, 0);
@@ -270,6 +270,17 @@ void effects() {
 } // namespace
 int main() {
     try {
+        require(rasto_v1_apply(nullptr, nullptr, 0, nullptr) == RASTO_INVALID, "missing output");
+        const std::string diagnostic = rasto_v1_last_error();
+        bool isolated = false;
+        std::thread worker([&] {
+            rasto_image_v1 *image = nullptr;
+            isolated = !*rasto_v1_last_error() &&
+                       rasto_v1_decode(nullptr, 0, 0, &image) == RASTO_INVALID &&
+                       *rasto_v1_last_error() && diagnostic != rasto_v1_last_error();
+        });
+        worker.join();
+        require(isolated && diagnostic == rasto_v1_last_error(), "thread-local diagnostics");
         parity();
         geometry();
         resampling_boundaries();

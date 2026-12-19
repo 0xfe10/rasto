@@ -1,4 +1,4 @@
-name: C++ core
+name: C99 core
 on:
   push:
     branches: ['**']
@@ -26,10 +26,43 @@ jobs:
       - name: Configure sanitizers
         if: matrix.mode == 'sanitizer'
         env:
+          CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
           CXXFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
         run: cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Debug
       - run: cmake --build build --parallel 2
       - run: ctest --test-dir build --output-on-failure --no-tests=error
+      - name: Check out v0.1.0
+        if: matrix.mode == 'release'
+        uses: actions/checkout@v4
+        with:
+          ref: 961b4fb7778f51ea7587e5d2d1c4f802cb97d07f
+          path: baseline
+          persist-credentials: false
+      - name: Compare native parity and 1200x1800 benchmarks with v0.1.0
+        if: matrix.mode == 'release'
+        run: |
+          cmake -G Ninja -S baseline -B old -DCMAKE_BUILD_TYPE=Release -DRASTO_BUILD_BENCHMARK=ON -DBUILD_SHARED_LIBS=ON
+          cmake --build old --parallel 2 --target rasto_parity_reference rasto_bench
+          old/rasto_parity_reference > old.json
+          build/rasto_parity_reference > current.json
+          cmp old.json current.json
+          build/rasto_bench --fixture photo.jpg
+          for dir in old build; do
+            echo "$dir"
+            "$dir/rasto_bench" photo.jpg
+          done
+      - name: Check runtime dependencies and size
+        if: matrix.mode == 'release'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            readelf -d build/librasto.so | tee dependencies
+            strip --strip-unneeded old/librasto.so build/librasto.so
+            wc -c old/librasto.so build/librasto.so
+          else
+            otool -L build/librasto.dylib | tee dependencies
+            wc -c old/librasto.dylib build/librasto.dylib
+          fi
+          if grep -E 'lib(std)?c\+\+' dependencies; then exit 1; fi
       - name: Verify installed shared library from a C-only project
         if: matrix.mode == 'release'
         run: |
@@ -50,11 +83,12 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=${{ matrix.abi }} -DANDROID_PLATFORM=android-24 \
-            -DANDROID_STL=c++_shared -DBUILD_SHARED_LIBS=ON
+            -DANDROID_STL=none -DBUILD_SHARED_LIBS=ON
           cmake --build build --parallel 2
           "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" build/librasto.so
           wc -c build/librasto.so
-          readelf -d build/librasto.so
+          readelf -d build/librasto.so | tee dependencies
+          if grep -E 'lib(std)?c\+\+' dependencies; then exit 1; fi
           test "$(stat -c %s build/librasto.so)" -lt 1000000
 
   ios:
@@ -69,6 +103,8 @@ jobs:
             -DBUILD_SHARED_LIBS=ON
           cmake --build build --parallel 2
           lipo build/librasto.dylib -verify_arch arm64
+          otool -L build/librasto.dylib | tee dependencies
+          if grep -E 'lib(std)?c\+\+' dependencies; then exit 1; fi
           wc -c build/librasto.dylib
 
   wasm:
@@ -78,6 +114,12 @@ jobs:
       EMSDK_IMAGE: emscripten/emsdk:3.1.74@sha256:af45409f3199d88db4b1b03af0098532c8fb33a375ac257463eeb0a622870d06
     steps:
       - uses: actions/checkout@v4
+      - name: Check out v0.1.0
+        uses: actions/checkout@v4
+        with:
+          ref: 961b4fb7778f51ea7587e5d2d1c4f802cb97d07f
+          path: baseline
+          persist-credentials: false
       - name: Build and compare the C ABI
         run: |
           mkdir -p "$RUNNER_TEMP/rasto"
@@ -87,9 +129,12 @@ jobs:
               cmake -S /source -B /build/native -DCMAKE_BUILD_TYPE=Release
               cmake --build /build/native --parallel 2
               ctest --test-dir /build/native --output-on-failure --no-tests=error
+              cmake -S /source/baseline -B /build/old -DCMAKE_BUILD_TYPE=Release
+              cmake --build /build/old --parallel 2 --target rasto_parity_reference
               emcmake cmake -S /source -B /build/wasm -DCMAKE_BUILD_TYPE=Release
               cmake --build /build/wasm --parallel 2
-              node /source/tests/wasm_parity.mjs /build/wasm/rasto.mjs /build/native/rasto_parity_reference
+              wc -c /build/wasm/rasto.{mjs,wasm}
+              node /source/tests/wasm_parity.mjs /build/wasm/rasto.mjs /build/old/rasto_parity_reference
             '
       - name: Package the verified bundle
         run: |
