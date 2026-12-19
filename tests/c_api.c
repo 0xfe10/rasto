@@ -62,9 +62,21 @@ int main(void) {
     CHECK(rasto_v1_apply(copy, ops, 2, &result) == RASTO_INVALID && result == NULL &&
           strlen(rasto_v1_last_error()) > 0);
     CHECK(rasto_v1_from_pixels(pixels, 2, 2, 2, 1, 3, &result) == RASTO_INVALID && result == NULL);
+    CHECK(rasto_v1_from_pixels(pixels, SIZE_MAX, INT32_MAX, INT32_MAX, 4, SIZE_MAX, &result) ==
+          RASTO_INVALID && !result);
+    CHECK(rasto_v1_from_pixels(pixels, SIZE_MAX, 2, 2, 1, SIZE_MAX, &result) == RASTO_INVALID && !result);
+    CHECK(rasto_v1_apply(copy, ops, SIZE_MAX, &result) == RASTO_INVALID && !result);
+    CHECK(rasto_v1_pack(copy, &bytes) == RASTO_INVALID && !bytes);
+    CHECK(*rasto_v1_last_error());
     CHECK(rasto_v1_apply(copy, NULL, 0, &result) == RASTO_OK);
+    CHECK(!*rasto_v1_last_error());
     rasto_v1_image_free(copy);
+    CHECK(rasto_v1_pixels(result, &data, &w, &h, &c, &stride) == RASTO_OK && data[stride] == 128);
+    const rasto_op_v1 crop[] = {{.code = RASTO_MIRROR}, {.code = RASTO_CROP, .c = 1, .d = 2}};
+    CHECK(rasto_v1_apply(result, crop, 2, &copy) == RASTO_OK);
     rasto_v1_image_free(result);
+    CHECK(rasto_v1_pixels(copy, &data, &w, &h, &c, &stride) == RASTO_OK && data[stride] == 64);
+    rasto_v1_image_free(copy);
     rasto_v1_image_free(NULL);
     rasto_v1_bytes_free(NULL);
     return 0;

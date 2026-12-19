@@ -1,11 +1,11 @@
 # Rasto
 
-Rasto is a C++17 image processing library for raster editing, document enhancement and monochrome printing. Decode an image once, apply any number of operations in memory, then encode the result or pack the dots for a printer.
+Rasto is a C99 image processing library for raster editing, document enhancement and monochrome printing. Decode an image once, apply any number of operations in memory, then encode the result or pack the dots for a printer.
 
 ## Build and use
 
 Native and WebAssembly builds need no OpenCV installation. Use CMake 3.18+
-and C and C++17 compilers. The first configure downloads
+and a C99 compiler. The optional header-only wrapper, C++ tests and benchmark use C++17. Set `-DBUILD_TESTING=OFF` for a C-only build. The first configure downloads
 SHA-256-pinned libjpeg-turbo, libpng and zlib sources. For offline builds set
 `FETCHCONTENT_SOURCE_DIR_RASTO_JPEG`, `FETCHCONTENT_SOURCE_DIR_RASTO_PNG` and
 `FETCHCONTENT_SOURCE_DIR_RASTO_Z` to the corresponding extracted directories.
@@ -34,7 +34,7 @@ rasto::Bytes print_photo(const rasto::Bytes& jpeg) {
 ## Image and output contracts
 
 - The C++ API now uses Rasto’s own `Image`, `Size`, `Rect` and `Bgr` types. An image contains 8-bit gray, BGR or straight-alpha BGRA pixels. Use `Image(height, width, channels)` for shared storage or `Image(height, width, channels, data, stride)` for a borrowed buffer. Keep borrowed pixels alive for the lifetime of any views.
-- Operations treat input pixels as read-only. A crop and an identity transform can return shared storage. Call `clone()` before changing shared pixels independently. Independent calls can run on separate threads. The caller chooses how to schedule work.
+- Operations treat input pixels as read-only. A C++ crop shares storage. The C++ wrapper copies pixels between mutable images and opaque C handles. Use the C API to batch operations without these copies. Call `clone()` before changing shared pixels independently. Independent calls can run on separate threads. The caller chooses how to schedule work.
 - The byte API reads 8-bit JPEG and PNG (including lower-bit-depth PNG) and writes JPEG or PNG. It reads EXIF orientation from JPEG APP1 or PNG eXIf. Disable automatic orientation with `decode(bytes, false)`. Encoded output discards metadata. Additional file formats can be decoded upstream and passed as pixels.
 - Geometry bounds are 65,535 per dimension and 64 Mi pixels per image. Decode checks declared dimensions before handing bytes to the codec. Invalid arguments throw `std::invalid_argument`; codec and allocation errors may also propagate.
 - Mirror axes describe the **direction of the flip**. A horizontal flip exchanges left and right. Rotations are clockwise, arbitrary angles expand the canvas, and quarter turns preserve exact pixels. Resize uses area sampling for downscaling and bilinear sampling otherwise. Interpolated BGRA edges use premultiplied color. Rotated uncovered pixels are white on gray/BGR and transparent on BGRA.
@@ -84,9 +84,7 @@ Rasto is distributed under the [MIT License](LICENSE). This software is based in
 ## Stable C ABI
 
 Include `rasto/rasto.h` from C99 or another native consumer. Build with
-`-DBUILD_SHARED_LIBS=ON` for dynamic loading and C-only CMake consumers. When linking the static archive,
-enable C++ in the consuming project (e.g. `project(app LANGUAGES C CXX)`) so
-CMake selects the C++ runtime for the link; application sources may all be C.
+`-DBUILD_SHARED_LIBS=ON` for dynamic loading. Both shared and static libraries link from C-only projects.
 Windows uses the cdecl calling convention. All v1 symbols are prefixed
 `rasto_v1_`; the v1 numeric identifiers, parameter layout and ownership rules
 remain fixed. An incompatible interface needs a new symbol namespace.
@@ -109,7 +107,7 @@ To download and verify a pinned version on Linux, run in an empty directory
 
 ```sh
 set -e
-version=v0.1.0
+version=v0.2.0
 base="https://github.com/0xfe10/rasto/releases/download/$version"
 curl -fLO "$base/rasto-wasm32.tar.gz"
 curl -fLO "$base/SHA256SUMS.txt"

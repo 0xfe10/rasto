@@ -1,4 +1,4 @@
-name: C++ core
+name: C99 core
 on:
   push:
     branches: ['**']
@@ -26,10 +26,23 @@ jobs:
       - name: Configure sanitizers
         if: matrix.mode == 'sanitizer'
         env:
+          CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
           CXXFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
         run: cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Debug
       - run: cmake --build build --parallel 2
       - run: ctest --test-dir build --output-on-failure --no-tests=error
+      - name: Check runtime dependencies and size
+        if: matrix.mode == 'release'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            readelf -d build/librasto.so | tee dependencies
+            strip --strip-unneeded build/librasto.so
+            wc -c build/librasto.so
+          else
+            otool -L build/librasto.dylib | tee dependencies
+            wc -c build/librasto.dylib
+          fi
+          if grep -E 'lib(std)?c\+\+' dependencies; then exit 1; fi
       - name: Verify installed shared library from a C-only project
         if: matrix.mode == 'release'
         run: |
@@ -50,11 +63,12 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=${{ matrix.abi }} -DANDROID_PLATFORM=android-24 \
-            -DANDROID_STL=c++_shared -DBUILD_SHARED_LIBS=ON
+            -DANDROID_STL=none -DBUILD_SHARED_LIBS=ON
           cmake --build build --parallel 2
           "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" build/librasto.so
           wc -c build/librasto.so
-          readelf -d build/librasto.so
+          readelf -d build/librasto.so | tee dependencies
+          if grep -E 'lib(std)?c\+\+' dependencies; then exit 1; fi
           test "$(stat -c %s build/librasto.so)" -lt 1000000
 
   ios:
@@ -69,6 +83,8 @@ jobs:
             -DBUILD_SHARED_LIBS=ON
           cmake --build build --parallel 2
           lipo build/librasto.dylib -verify_arch arm64
+          otool -L build/librasto.dylib | tee dependencies
+          if grep -E 'lib(std)?c\+\+' dependencies; then exit 1; fi
           wc -c build/librasto.dylib
 
   wasm:
@@ -89,6 +105,7 @@ jobs:
               ctest --test-dir /build/native --output-on-failure --no-tests=error
               emcmake cmake -S /source -B /build/wasm -DCMAKE_BUILD_TYPE=Release
               cmake --build /build/wasm --parallel 2
+              wc -c /build/wasm/rasto.{mjs,wasm}
               node /source/tests/wasm_parity.mjs /build/wasm/rasto.mjs /build/native/rasto_parity_reference
             '
       - name: Package the verified bundle
