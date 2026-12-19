@@ -5,6 +5,7 @@
 #include <iostream>
 #include <fstream>
 #include <iterator>
+#include <string>
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -21,6 +22,23 @@ template <class Operation> void measure(const char *name, Operation operation) {
 }
 } // namespace
 int main(int argc, char **argv) {
+    if (argc == 3 && std::string(argv[1]) == "--fixture") {
+        rasto::Image image(1800, 1200, 3);
+        std::uint32_t seed = 8;
+        for (int y = 0; y < image.rows; ++y) {
+            for (int x = 0; x < image.cols; ++x) {
+                for (int c = 0; c < 3; ++c) {
+                    seed = 1664525 * seed + 1013904223;
+                    image.ptr(y)[3 * x + c] = (x + y * c + (seed >> 28)) % 256;
+                }
+            }
+        }
+        auto bytes = rasto::encode(image, rasto::Encoding::jpeg);
+        std::ofstream file(argv[2], std::ios::binary);
+        file.write(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+        file.close();
+        return file ? 0 : 1;
+    }
     if (argc == 2) {
         std::ifstream file(argv[1], std::ios::binary);
         rasto::Bytes jpeg(std::istreambuf_iterator<char>{file}, {});
