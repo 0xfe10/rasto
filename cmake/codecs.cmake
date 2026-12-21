@@ -33,8 +33,8 @@ target_compile_options(rasto_png_objects PRIVATE -Os -ffunction-sections -fdata-
 set(jpeg_dir "${CMAKE_CURRENT_BINARY_DIR}/jpeg")
 set(jpeg_archive "${jpeg_dir}/libjpeg.a")
 set(jpeg_options)
-foreach(var CMAKE_TOOLCHAIN_FILE ANDROID_ABI ANDROID_PLATFORM CMAKE_OSX_ARCHITECTURES
-            CMAKE_OSX_SYSROOT CMAKE_OSX_DEPLOYMENT_TARGET)
+foreach(var CMAKE_MAKE_PROGRAM CMAKE_TOOLCHAIN_FILE ANDROID_ABI ANDROID_PLATFORM
+            CMAKE_OSX_ARCHITECTURES CMAKE_OSX_SYSROOT CMAKE_OSX_DEPLOYMENT_TARGET)
     if(${var})
         list(APPEND jpeg_options "-D${var}=${${var}}")
     endif()
